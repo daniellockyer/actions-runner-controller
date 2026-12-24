@@ -52,10 +52,12 @@ func TestScaleDownDoesNotRemoveADeletingRunnerAgain(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, []int64{7}, removals)
+	require.Equal(t, stale, cached, "scale down must not mutate the cached runner")
 
 	deleting := new(v1alpha1.EphemeralRunner)
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(runner), deleting))
 	require.False(t, deleting.DeletionTimestamp.IsZero())
+	require.Equal(t, []string{ephemeralRunnerFinalizerName}, deleting.Finalizers)
 
 	ok, err = r.deleteEphemeralRunnerWithActionsClient(ctx, stale, service, logr.Discard())
 	require.NoError(t, err)
