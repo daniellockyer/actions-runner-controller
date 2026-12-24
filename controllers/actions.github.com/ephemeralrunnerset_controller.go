@@ -238,6 +238,9 @@ func (r *EphemeralRunnerSetReconciler) Reconcile(ctx context.Context, req ctrl.R
 		&ephemeralRunnerList,
 		client.InNamespace(req.Namespace),
 		client.MatchingFields{resourceOwnerKey: req.Name},
+		// Treat listed runners as read-only. Counting them does not need a
+		// copy of every pod template; scale down copies before patching.
+		client.UnsafeDisableDeepCopy,
 	); err != nil {
 		log.Error(err, "Unable to list child ephemeral runners")
 		return ctrl.Result{}, err
@@ -1207,7 +1210,9 @@ func (r *EphemeralRunnerSetReconciler) deleteEphemeralRunnerWithActionsClient(ct
 	// the service has already forgotten, which is one wasted API call for every
 	// runner a scale down takes.
 	if controllerutil.ContainsFinalizer(ephemeralRunner, ephemeralRunnerActionsFinalizerName) {
-		original := ephemeralRunner.DeepCopy()
+		// The listed runner can share its finalizers with the informer cache.
+		original := ephemeralRunner
+		ephemeralRunner = original.DeepCopy()
 		controllerutil.RemoveFinalizer(ephemeralRunner, ephemeralRunnerActionsFinalizerName)
 		if err := r.Patch(ctx, ephemeralRunner, client.MergeFrom(original)); err != nil && !kerrors.IsNotFound(err) {
 			return false, fmt.Errorf("failed to remove the runner registration finalizer: %w", err)
