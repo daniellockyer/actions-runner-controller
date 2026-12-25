@@ -72,14 +72,13 @@ func ephemeralRunnerSetOwnedEphemeralRunnerPredicate() predicate.Predicate {
 				return true
 			}
 
-			if !equalReconciledObjectMeta(&oldRunner.ObjectMeta, &newRunner.ObjectMeta) ||
-				!equality.Semantic.DeepEqual(&oldRunner.Spec, &newRunner.Spec) {
-				return true
-			}
-
+			// A lifecycle transition alone requires reconciliation. Check it
+			// before walking the runner's entire pod template.
 			return oldRunner.Status.Phase != newRunner.Status.Phase ||
 				oldRunner.Status.RunnerID != newRunner.Status.RunnerID ||
-				oldRunner.Status.JobID != newRunner.Status.JobID
+				oldRunner.Status.JobID != newRunner.Status.JobID ||
+				!equalReconciledObjectMeta(&oldRunner.ObjectMeta, &newRunner.ObjectMeta) ||
+				!equality.Semantic.DeepEqual(&oldRunner.Spec, &newRunner.Spec)
 		},
 	}
 }
@@ -96,12 +95,9 @@ func ephemeralRunnerPredicate() predicate.Predicate {
 				return true
 			}
 
-			if !equalReconciledObjectMeta(&oldRunner.ObjectMeta, &newRunner.ObjectMeta) ||
-				!equality.Semantic.DeepEqual(&oldRunner.Spec, &newRunner.Spec) {
-				return true
-			}
-
-			return oldRunner.Status.JobID != newRunner.Status.JobID
+			return oldRunner.Status.JobID != newRunner.Status.JobID ||
+				!equalReconciledObjectMeta(&oldRunner.ObjectMeta, &newRunner.ObjectMeta) ||
+				!equality.Semantic.DeepEqual(&oldRunner.Spec, &newRunner.Spec)
 		},
 	}
 }
