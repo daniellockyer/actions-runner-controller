@@ -227,6 +227,44 @@ func BenchmarkRunnerUnregistrationQueuePush(b *testing.B) {
 	b.ReportMetric(float64(q.len()), "queued")
 }
 
+// BenchmarkUnregistrationWithRetries measures a burst of 1,000 removals.
+// The first few are refused and wait for a retry while the rest drain.
+// Include queueing and promoting the retries, but no service calls or sleeps.
+func BenchmarkUnregistrationWithRetries(b *testing.B) {
+	const burst = 1000
+	for _, retries := range []int{0, 10, 100, burst} {
+		b.Run(fmt.Sprintf("retries=%d", retries), func(b *testing.B) {
+			q := NewRunnerUnregistrationQueue(logr.Discard(), nil, 0)
+			q.ready = make([]runnerUnregistration, 0, burst)
+			q.delayed = make([]runnerUnregistration, 0, retries)
+			now := time.Now()
+			b.ReportAllocs()
+			for b.Loop() {
+				for i := range burst {
+					q.enqueue(runnerUnregistration{runnerID: i + 1})
+				}
+				for i := range burst {
+					request, _, ok := q.next(now)
+					if !ok || request.runnerID != i+1 {
+						b.Fatal("unexpected removal order")
+					}
+					if i < retries {
+						request.readyAt = now.Add(unregistrationRetryDelay)
+						q.enqueue(request)
+					}
+				}
+				later := now.Add(unregistrationRetryDelay)
+				for i := range retries {
+					request, _, ok := q.next(later)
+					if !ok || request.runnerID != i+1 {
+						b.Fatal("unexpected retry order")
+					}
+				}
+			}
+		})
+	}
+}
+
 // BenchmarkRunnerUnregistrationQueueDrain measures taking a burst back off the
 // queue, which is what the workers do when a scale set finishes.
 //

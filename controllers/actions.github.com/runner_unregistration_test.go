@@ -808,6 +808,28 @@ func TestRunnerUnregistrationQueueNext(t *testing.T) {
 		assert.LessOrEqual(t, wait, unregistrationMaxIdleWait/4)
 	})
 
+	t.Run("tracks the next deadline across partial drains and earlier arrivals", func(t *testing.T) {
+		now := time.Now()
+		q := NewRunnerUnregistrationQueue(log.Log, &stubSecretResolver{}, 0)
+		q.enqueue(runnerUnregistration{runnerID: 3, readyAt: now.Add(3 * time.Second)})
+		q.enqueue(runnerUnregistration{runnerID: 1, readyAt: now.Add(time.Second)})
+		for i := 1; i <= 3; i++ {
+			_, wait, ok := q.next(now)
+			require.False(t, ok)
+			require.Equal(t, time.Second, wait)
+			now = now.Add(time.Second)
+			got, _, ok := q.next(now)
+			require.True(t, ok)
+			require.Equal(t, i, got.runnerID)
+			if i == 1 {
+				q.enqueue(runnerUnregistration{runnerID: 2, readyAt: now.Add(time.Second)})
+			}
+		}
+		_, wait, ok := q.next(now)
+		require.False(t, ok)
+		require.Equal(t, unregistrationMaxIdleWait, wait)
+	})
+
 	t.Run("takes a request once it is ready", func(t *testing.T) {
 		q := NewRunnerUnregistrationQueue(log.Log, &stubSecretResolver{}, 0)
 		q.pushAfter(runnerUnregistration{

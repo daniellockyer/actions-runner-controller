@@ -155,10 +155,10 @@ type RunnerUnregistrationQueue struct {
 	ready     []runnerUnregistration
 	readyHead int
 
-	// delayed holds requests waiting out a retry delay. Only a runner the
-	// service reported as still executing a job ends up here, so it stays short
-	// enough to scan on every take.
-	delayed []runnerUnregistration
+	// Track the earliest retry so taking ready work doesn't scan every
+	// delayed request while holding the lock that Push needs.
+	delayed   []runnerUnregistration
+	nextRetry time.Time
 
 	// claimed holds the key of every request that has been taken on and not yet
 	// finished with, whether it is waiting in the queue or in the middle of an
@@ -380,15 +380,18 @@ func (q *RunnerUnregistrationQueue) promoteLocked(now time.Time) time.Duration {
 	if len(q.delayed) == 0 {
 		return unregistrationMaxIdleWait
 	}
+	if now.Before(q.nextRetry) {
+		return min(unregistrationMaxIdleWait, q.nextRetry.Sub(now))
+	}
 
 	// Partitioned in a single pass. A burst of runners refused together comes
 	// due together, and removing them one at a time would shift the rest of the
 	// list on every promotion, under the lock Push needs.
-	wait := unregistrationMaxIdleWait
+	q.nextRetry = time.Time{}
 	kept := q.delayed[:0]
 	for _, request := range q.delayed {
 		if request.readyAt.After(now) {
-			wait = min(wait, request.readyAt.Sub(now))
+			q.noteRetryLocked(request.readyAt)
 			kept = append(kept, request)
 			continue
 		}
@@ -402,7 +405,16 @@ func (q *RunnerUnregistrationQueue) promoteLocked(now time.Time) time.Duration {
 	clear(q.delayed[len(kept):])
 	q.delayed = kept
 
-	return wait
+	if len(kept) == 0 {
+		return unregistrationMaxIdleWait
+	}
+	return min(unregistrationMaxIdleWait, q.nextRetry.Sub(now))
+}
+
+func (q *RunnerUnregistrationQueue) noteRetryLocked(at time.Time) {
+	if q.nextRetry.IsZero() || at.Before(q.nextRetry) {
+		q.nextRetry = at
+	}
 }
 
 // pushAfter queues request again, to be attempted no earlier than delay from
@@ -445,6 +457,7 @@ func (q *RunnerUnregistrationQueue) enqueue(request runnerUnregistration) {
 		q.ready = append(q.ready, request)
 	} else {
 		q.delayed = append(q.delayed, request)
+		q.noteRetryLocked(request.readyAt)
 	}
 	q.mu.Unlock()
 
